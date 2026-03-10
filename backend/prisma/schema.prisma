@@ -1,0 +1,124 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  SUPER_ADMIN
+  USER
+}
+
+enum ImportStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+model User {
+  id            String   @id @default(uuid())
+  name          String
+  email         String   @unique
+  password_hash String
+  role          UserRole @default(USER)
+  is_active     Boolean  @default(true)
+  created_at    DateTime @default(now())
+  updated_at    DateTime @updatedAt
+
+  brokerage_notes BrokerageNote[]
+  import_jobs     ImportJob[]
+
+  @@map("users")
+}
+
+model BrokerageNote {
+  id                       String   @id @default(uuid())
+  user_id                  String
+  note_number              String
+  trade_date               DateTime
+  sheet                    String?
+  broker_name              String?
+  broker_cnpj              String?
+  broker_number            String?
+  client_name              String?
+  client_cpf               String?
+  client_code              String?
+  advisor_code             String?
+  sell_available           Decimal? @db.Decimal(18, 2)
+  buy_available            Decimal? @db.Decimal(18, 2)
+  sell_options             Decimal? @db.Decimal(18, 2)
+  buy_options              Decimal? @db.Decimal(18, 2)
+  trade_value              Decimal? @db.Decimal(18, 2)
+  irrf                     Decimal? @db.Decimal(18, 2)
+  irrf_day_trade           Decimal? @db.Decimal(18, 2)
+  operational_fee          Decimal? @db.Decimal(18, 2)
+  bmf_fees                 Decimal? @db.Decimal(18, 2)
+  bmf_registration_fee     Decimal? @db.Decimal(18, 2)
+  other_costs              Decimal? @db.Decimal(18, 2)
+  iss                      Decimal? @db.Decimal(18, 2)
+  day_trade_adjustment     Decimal? @db.Decimal(18, 2)
+  total_expenses           Decimal? @db.Decimal(18, 2)
+  position_adjustment      Decimal? @db.Decimal(18, 2)
+  others                   Decimal? @db.Decimal(18, 2)
+  irrf_brokerage           Decimal? @db.Decimal(18, 2)
+  brokerage                Decimal? @db.Decimal(18, 2)
+  investment_account_total Decimal? @db.Decimal(18, 2)
+  normal_account_total     Decimal? @db.Decimal(18, 2)
+  net_total                Decimal? @db.Decimal(18, 2)
+  net_total_note           Decimal? @db.Decimal(18, 2)
+  import_job_id            String?
+  created_at               DateTime @default(now())
+
+  user       User            @relation(fields: [user_id], references: [id])
+  import_job ImportJob?      @relation(fields: [import_job_id], references: [id])
+  operations NoteOperation[]
+
+  @@unique([user_id, note_number, trade_date], name: "uq_user_note_date")
+  @@index([user_id])
+  @@index([trade_date])
+  @@index([note_number])
+  @@map("brokerage_notes")
+}
+
+model NoteOperation {
+  id                String   @id @default(uuid())
+  brokerage_note_id String
+  operation_type    String
+  commodity         String
+  expiration        DateTime?
+  quantity          Int
+  price             Decimal  @db.Decimal(18, 4)
+  trade_type        String?
+  operation_value   Decimal  @db.Decimal(18, 2)
+  debit_credit      String
+  operational_fee   Decimal? @db.Decimal(18, 2)
+
+  brokerage_note BrokerageNote @relation(fields: [brokerage_note_id], references: [id], onDelete: Cascade)
+
+  @@index([brokerage_note_id])
+  @@map("note_operations")
+}
+
+model ImportJob {
+  id              String       @id @default(uuid())
+  user_id         String
+  file_name       String
+  file_size        Int
+  status          ImportStatus @default(PENDING)
+  total_notes     Int          @default(0)
+  processed_notes Int          @default(0)
+  error_message   String?
+  started_at      DateTime?
+  finished_at     DateTime?
+  created_at      DateTime     @default(now())
+
+  user            User            @relation(fields: [user_id], references: [id])
+  brokerage_notes BrokerageNote[]
+
+  @@index([user_id])
+  @@map("import_jobs")
+}

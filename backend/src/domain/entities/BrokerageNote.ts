@@ -1,0 +1,38 @@
+export interface BrokerageNote {
+  id: string;
+  userId: string;
+  noteNumber: string;
+  tradeDate: Date;
+  sheet: string | null;
+  brokerName: string | null;
+  brokerCnpj: string | null;
+  brokerNumber: string | null;
+  clientName: string | null;
+  clientCpf: string | null;
+  clientCode: string | null;
+  advisorCode: string | null;
+  sellAvailable: number | null;
+  buyAvailable: number | null;
+  sellOptions: number | null;
+  buyOptions: number | null;
+  tradeValue: number | null;
+  irrf: number | null;
+  irrfDayTrade: number | null;
+  operationalFee: number | null;
+  bmfFees: number | null;
+  bmfRegistrationFee: number | null;
+  otherCosts: number | null;
+  iss: number | null;
+  dayTradeAdjustment: number | null;
+  totalExpenses: number | null;
+  positionAdjustment: number | null;
+  others: number | null;
+  irrfBrokerage: number | null;
+  brokerage: number | null;
+  investmentAccountTotal: number | null;
+  normalAccountTotal: number | null;
+  netTotal: number | null;
+  netTotalNote: number | null;
+  importJobId: string | null;
+  createdAt: Date;
+}
