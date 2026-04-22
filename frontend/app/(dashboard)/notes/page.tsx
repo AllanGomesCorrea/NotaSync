@@ -6,9 +6,10 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
-import type { BrokerageNote, ApiResponse, PaginationMeta } from "@/types";
+import type { BrokerageNote, NoteSummary, ApiResponse, PaginationMeta } from "@/types";
 import { Input } from "@/components/ui/input";
 import { FileText, ChevronLeft, ChevronRight, Loader2, Eye, Search } from "lucide-react";
+import { YearFilter } from "@/components/filters/YearFilter";
 
 function formatCurrency(v: number | null) {
   if (v === null) return "—";
@@ -36,11 +37,20 @@ export default function NotesPage() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
+  const [year, setYear] = useState<number | null>(null);
+  const [availableYears, setAvailableYears] = useState<number[]>([]);
+
+  useEffect(() => {
+    api.fetch<ApiResponse<NoteSummary>>("/api/notes/summary")
+      .then((res) => { if (res.data.availableYears?.length) setAvailableYears(res.data.availableYears); })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     setLoading(true);
     const params = new URLSearchParams({ page: String(page), limit: "15" });
     if (searchQuery) params.set("noteNumber", searchQuery);
+    if (year) params.set("year", String(year));
     api.fetch<ApiResponse<BrokerageNote[]>>(`/api/notes?${params}`)
       .then((res) => {
         setNotes(res.data);
@@ -48,7 +58,7 @@ export default function NotesPage() {
       })
       .catch(() => {})
       .finally(() => setLoading(false));
-  }, [page, searchQuery]);
+  }, [page, searchQuery, year]);
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -70,32 +80,38 @@ export default function NotesPage() {
         </Link>
       </div>
 
-      <form onSubmit={handleSearch} className="mb-4 flex gap-2">
-        <div className="relative flex-1 max-w-sm">
-          <Search className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            placeholder="Buscar por número da nota..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="pl-9"
-          />
-        </div>
-        <button
-          type="submit"
-          className="inline-flex h-8 items-center rounded-lg bg-primary px-3 text-sm font-medium text-primary-foreground hover:bg-primary/90 transition-colors"
-        >
-          Buscar
-        </button>
-        {searchQuery && (
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <form onSubmit={handleSearch} className="flex gap-2">
+          <div className="relative max-w-xs">
+            <Search className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              placeholder="Buscar por nr. nota..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="pl-9"
+            />
+          </div>
           <button
-            type="button"
-            onClick={() => { setSearch(""); setSearchQuery(""); setPage(1); }}
-            className="inline-flex h-8 items-center rounded-lg border border-border px-3 text-sm hover:bg-muted transition-colors"
+            type="submit"
+            className="inline-flex h-8 items-center rounded-lg bg-primary px-3 text-sm font-medium text-primary-foreground hover:bg-primary/90 transition-colors"
           >
-            Limpar
+            Buscar
           </button>
-        )}
-      </form>
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => { setSearch(""); setSearchQuery(""); setPage(1); }}
+              className="inline-flex h-8 items-center rounded-lg border border-border px-3 text-sm hover:bg-muted transition-colors"
+            >
+              Limpar
+            </button>
+          )}
+        </form>
+
+        <div className="ml-auto">
+          <YearFilter availableYears={availableYears} year={year} onChange={(y) => { setYear(y); setPage(1); }} />
+        </div>
+      </div>
 
       {loading ? (
         <div className="flex h-64 items-center justify-center">
@@ -120,6 +136,7 @@ export default function NotesPage() {
                   <th className="px-4 py-3 text-left font-medium">Corretora</th>
                   <th className="px-4 py-3 text-right font-medium">Valor Negócios</th>
                   <th className="px-4 py-3 text-right font-medium">Líquido Nota</th>
+                  <th className="px-4 py-3 text-right font-medium">IRRF DT</th>
                   <th className="px-4 py-3 text-center font-medium">Ações</th>
                 </tr>
               </thead>
@@ -133,6 +150,7 @@ export default function NotesPage() {
                     <td className="px-4 py-3 text-muted-foreground">{note.brokerName || "—"}</td>
                     <td className={`px-4 py-3 text-right font-mono ${valueColor(getTradeValue(note))}`}>{formatCurrency(getTradeValue(note))}</td>
                     <td className={`px-4 py-3 text-right font-mono font-medium ${valueColor(note.netTotalNote)}`}>{formatCurrency(note.netTotalNote)}</td>
+                    <td className={`px-4 py-3 text-right font-mono text-xs ${valueColor(note.irrfDayTrade)}`}>{formatCurrency(note.irrfDayTrade)}</td>
                     <td className="px-4 py-3 text-center">
                       <Link href={`/notes/${note.id}`}>
                         <Button variant="ghost" size="icon-sm">

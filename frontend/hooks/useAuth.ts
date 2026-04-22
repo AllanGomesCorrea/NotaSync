@@ -9,6 +9,7 @@ interface AuthState {
   isLoading: boolean;
   isAuthenticated: boolean;
   login: (email: string, password: string) => Promise<void>;
+  loginWithGoogle: (credential: string) => Promise<void>;
   register: (name: string, email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   loadProfile: () => Promise<void>;
@@ -23,6 +24,15 @@ export const useAuth = create<AuthState>((set) => ({
     const res = await api.fetch<ApiResponse<{ accessToken: string; user: User }>>(
       "/api/auth/login",
       { method: "POST", body: JSON.stringify({ email, password }) },
+    );
+    api.setToken(res.data.accessToken);
+    set({ user: res.data.user, isAuthenticated: true, isLoading: false });
+  },
+
+  loginWithGoogle: async (credential) => {
+    const res = await api.fetch<ApiResponse<{ accessToken: string; user: User; isNewUser: boolean }>>(
+      "/api/auth/google",
+      { method: "POST", body: JSON.stringify({ credential }) },
     );
     api.setToken(res.data.accessToken);
     set({ user: res.data.user, isAuthenticated: true, isLoading: false });

@@ -22,9 +22,11 @@ Sistema full-stack para upload de PDFs de notas de corretagem, extração autom�
 | Backend API | Node.js + Express | 20 LTS |
 | ORM | Prisma | 6.x |
 | Banco de dados | PostgreSQL | 16 |
-| Autenticação | JWT (access + refresh tokens) | — |
+| Autenticação | JWT (access + refresh tokens) + Google OAuth | — |
 | PDF Processing | pdfjs-dist | latest |
 | Containerização | Docker + Docker Compose | — |
+| Observabilidade | Grafana + Loki + Prometheus + Tempo | — |
+| Tracing | OpenTelemetry SDK + Grafana Tempo | — |
 | Linguagem | TypeScript 5 (strict mode) | 5 |
 
 ---
@@ -41,7 +43,9 @@ QRmenu/
 │   ├── frontend/                # Next.js 16 — app do usuário (porta 3000) ✅
 │   │   ├── app/                 # 11 páginas (landing, auth, dashboard, admin)
 │   │   ├── components/ui/       # 22 componentes shadcn (do Design System)
-│   │   └── hooks/useAuth.ts     # Auth store Zustand
+│   │   ├── components/auth/       # GoogleLoginButton
+│   ├── components/providers/  # GoogleOAuthWrapper
+│   └── hooks/useAuth.ts     # Auth store Zustand (login, loginWithGoogle, ...)
 │   ├── backend/test-fixtures/    # PDFs de exemplo para testes
 │   ├── docker-compose.yml       # Orquestração de todos os serviços
 │   ├── package.json             # Scripts de orquestração (raiz do projeto)
@@ -60,15 +64,19 @@ QRmenu/
         │  (app+admin)│
         └──────┬──────┘
                │ HTTP/REST
-        ┌──────▼──────┐
-        │   backend   │
-        │   :4000     │
-        └──────┬──────┘
-               │ Prisma
-        ┌──────▼──────┐
-        │  PostgreSQL  │
-        │   :5432     │
-        └─────────────┘
+        ┌──────▼──────┐        ┌─────────────┐
+        │   backend   │──logs──▶    Loki      │
+        │   :4000     │        │   :3100     │
+        │   :9464     │─scrape─▶ Prometheus   │
+        └──┬───┬──────┘        │   :9090     │
+           │   │ OTLP          └──────┬──────┘
+           │   └───────▶  Tempo       │
+           │ Prisma     │   :4318     │
+        ┌──▼──────┐     └──────┬──────┘
+        │PostgreSQL│     ┌─────▼──────┐
+        │  :5432   │     │  Grafana   │
+        └─────────┘     │   :3200    │
+                         └────────────┘
 ```
 
 ---
@@ -102,6 +110,9 @@ backend/src/
 │   ├── use-cases/
 │   │   ├── auth/
 │   │   │   ├── LoginUseCase.ts
+│   │   │   ├── GoogleLoginUseCase.ts    # Login via Google OAuth
+│   │   │   ├── ForgotPasswordUseCase.ts # Gera token + envia email
+│   │   │   ├── ResetPasswordWithTokenUseCase.ts # Verifica token + atualiza senha
 │   │   │   ├── RefreshTokenUseCase.ts
 │   │   │   └── ChangePasswordUseCase.ts
 │   │   ├── user/
@@ -115,7 +126,10 @@ backend/src/
 │   │   │   └── GetNoteSummaryUseCase.ts   # Dados agregados para dashboard
 │   │   └── admin/
 │   │       ├── ListAllNotesUseCase.ts
-│   │       └── GetSystemStatsUseCase.ts
+│   │       ├── GetSystemStatsUseCase.ts
+│   │       ├── ToggleUserActiveUseCase.ts
+│   │       ├── DeleteUserUseCase.ts
+│   │       └── ResetUserPasswordUseCase.ts
 │   ├── dtos/                       # Data Transfer Objects
 │   │   ├── auth/
 │   │   ├── user/
@@ -137,8 +151,8 @@ backend/src/
 │   │   ├── JwtService.ts           # Geração e validação de tokens
 │   │   ├── PasswordHasher.ts       # bcrypt hashing
 │   │   └── RateLimiter.ts
-│   ├── storage/
-│   │   └── FileStorageService.ts   # Upload e armazenamento de PDFs
+│   ├── email/
+│   │   └── EmailService.ts         # Envio de email via Resend API (fetch nativo, zero deps)
 │   └── container/
 │       └── index.ts                # Dependency Injection container
 │
@@ -155,7 +169,9 @@ backend/src/
 │   │   │   ├── validate.ts         # Validação Zod
 │   │   │   ├── error-handler.ts    # Handler global de erros
 │   │   │   ├── rate-limit.ts       # Rate limiting por IP
-│   │   │   └── upload.ts           # Multer para upload de PDF
+│   │   │   ├── upload.ts           # Multer para upload de PDF
+│   │   │   ├── request-logger.ts   # Log de request (método, rota, status, duração, correlation_id)
+│   │   │   └── http-metrics.ts     # Métricas Prometheus por request
 │   │   ├── routes/
 │   │   │   ├── index.ts            # Agregador de rotas
 │   │   │   ├── auth.routes.ts
@@ -173,8 +189,12 @@ backend/src/
 │   │   └── AppError.ts             # Classe base de erro com statusCode
 │   ├── config/
 │   │   └── index.ts                # Variáveis de ambiente validadas via Zod
-│   └── logger/
-│       └── index.ts                # Winston logger
+│   ├── logger/
+│   │   └── index.ts                # Winston (JSON + Loki transport + correlation_id)
+│   ├── metrics/
+│   │   └── index.ts                # prom-client (métricas HTTP, PDF, login, Node.js)
+│   └── tracing/
+│       └── index.ts                # OpenTelemetry SDK (Tempo exporter, auto-instrumentation HTTP/Express)
 │
 └── server.ts                       # Entry point
 ```
@@ -202,6 +222,9 @@ backend/src/
 
 ```
 POST   /api/auth/login              # Login (retorna accessToken via body, refreshToken via httpOnly cookie)
+POST   /api/auth/google             # Login via Google OAuth (recebe access_token, verifica com Google, cria/encontra user)
+POST   /api/auth/forgot-password    # Envia email com link de reset (gera JWT de 1h)
+POST   /api/auth/reset-password     # Verifica token + atualiza senha
 POST   /api/auth/refresh            # Refresh token
 POST   /api/auth/logout             # Logout (limpa cookie)
 
@@ -210,17 +233,18 @@ PUT    /api/users/me                # Atualizar perfil
 PUT    /api/users/me/password       # Alterar senha
 
 POST   /api/notes/import            # Upload PDF e extração
-GET    /api/notes                   # Listar notas do usuário (paginado)
+GET    /api/notes                   # Listar notas do usuário (paginado, ?year=YYYY)
 GET    /api/notes/:id               # Detalhe de uma nota
-GET    /api/notes/summary           # Dados agregados para dashboard
+GET    /api/notes/summary           # Dados agregados para dashboard (?year=YYYY)
 GET    /api/notes/:id/operations    # Operações de uma nota
 
 # Admin only (requer role SUPER_ADMIN)
 GET    /api/admin/users             # Listar todos os usuários
 GET    /api/admin/users/:id         # Detalhe do usuário
-GET    /api/admin/notes             # Listar todas as notas de todos os usuários
+GET    /api/admin/notes             # Listar todas as notas (?year=YYYY)
 GET    /api/admin/stats             # Estatísticas gerais do sistema
 PATCH  /api/admin/users/:id/active  # Ativar/desativar usuário
+PATCH  /api/admin/users/:id/password # Resetar senha de usuário (admin)
 DELETE /api/admin/users/:id         # Excluir usuário e dados associados
 ```
 
@@ -229,6 +253,9 @@ DELETE /api/admin/users/:id         # Excluir usuário e dados associados
 - **Senhas**: hash com `bcrypt` (salt rounds = 12), NUNCA armazenar plaintext
 - **JWT Access Token**: vida curta (15 min), enviado no body do login, armazenado em memória no frontend
 - **JWT Refresh Token**: vida longa (7 dias), enviado via cookie `httpOnly`, `secure`, `sameSite=strict`
+- **Google OAuth**: frontend usa `@react-oauth/google` (implicit flow) → backend verifica access_token chamando Google userinfo API → cria/vincula usuário → emite JWT normalmente
+- **Usuários Google-only**: `password_hash` fica `null`; se tentarem login com senha, recebem mensagem orientando usar Google
+- **Vinculação**: se um usuário com mesmo e-mail já existir, o `google_id` é vinculado à conta existente
 - **NUNCA** enviar senha no payload de resposta do login — retornar apenas tokens e dados não sensíveis
 - **NUNCA** incluir senha (mesmo hasheada) em nenhuma resposta da API
 - **Rate limiting**: 5 tentativas de login por minuto por IP
@@ -259,7 +286,8 @@ model User {
   id             String          @id @default(uuid())
   name           String
   email          String          @unique
-  password_hash  String
+  password_hash  String?         # Nullable para usuários Google-only
+  google_id      String?         @unique  # ID do Google (sub claim)
   role           UserRole        @default(USER)
   is_active      Boolean         @default(true)
   created_at     DateTime        @default(now())
@@ -427,10 +455,12 @@ frontend/
 | Rota | Tipo | Descrição |
 |------|------|-----------|
 | `/` | Pública | Landing page com hero, features, CTA |
-| `/login` | Pública | Formulário de login |
-| `/register` | Pública | Cadastro de novo usuário |
-| `/dashboard` | Autenticada | Dashboard (Total Notas, IRRF Day Trade, Taxas BM&F, Líquido Total) + gráfico "Líquido por Mês" (barra colorida verde/vermelha) |
-| `/notes` | Autenticada | Tabela paginada de notas com busca por nr. nota |
+| `/login` | Pública | Formulário de login + botão Google + link "Esqueci minha senha" |
+| `/register` | Pública | Cadastro de novo usuário + botão Google |
+| `/forgot-password` | Pública | Formulário para solicitar redefinição de senha |
+| `/reset-password` | Pública | Formulário para definir nova senha (via token por query param) |
+| `/dashboard` | Autenticada | Dashboard com filtro por ano + cards (Total Notas, IRRF Day Trade, Taxas BM&F, Líquido Total) + gráfico "Líquido por Mês" com coluna IRRF DT |
+| `/notes` | Autenticada | Tabela paginada com busca por nr. nota + filtro por ano + coluna IRRF DT |
 | `/notes/[id]` | Autenticada | Detalhe (dados gerais + financeiros com sinal C/D + operações) |
 | `/import` | Autenticada | Upload PDF com drag & drop |
 | `/profile` | Autenticada | Perfil do usuário |
@@ -478,15 +508,16 @@ O Design System está na pasta `design-system/` e serve como **referência somen
 | Rota | Descrição |
 |------|-----------|
 | `/admin/users` | Tabela de todos os usuários cadastrados |
-| `/admin/users/[id]` | Detalhe + desativar/reativar/excluir usuário |
-| `/admin/notes` | Tabela de todas as notas (mesmas colunas + busca por Nr. Nota) |
+| `/admin/users/[id]` | Detalhe + desativar/reativar/excluir/resetar senha |
+| `/admin/notes` | Tabela de todas as notas (mesmas colunas + busca + filtro ano + coluna IRRF DT) |
 
 ### Gerenciamento de Usuários
 
 - **Desativar/Reativar:** Toggle do campo `is_active` no banco. Usuários desativados não conseguem fazer login.
+- **Resetar Senha:** Admin define nova senha (mín. 6 chars). Hash com bcrypt antes de salvar.
 - **Excluir:** Remove o usuário e todos os dados associados (notas, operações, jobs). Usa transaction no Prisma.
-- **Proteção:** Super Admin não pode ser desativado ou excluído (verificação no use case).
-- **Backend:** `PATCH /api/admin/users/:id/active` + `DELETE /api/admin/users/:id`
+- **Proteção:** Super Admin não pode ser desativado, excluído ou ter senha resetada (verificação no use case).
+- **Backend:** `PATCH /api/admin/users/:id/active` + `PATCH /api/admin/users/:id/password` + `DELETE /api/admin/users/:id`
 
 ---
 
@@ -497,8 +528,12 @@ O Design System está na pasta `design-system/` e serve como **referência somen
 | Serviço | Porta | Imagem Base | Descrição |
 |---------|-------|-------------|-----------|
 | `frontend` | 3000 | node:20-alpine | App do usuário + admin integrado (Next.js) |
-| `backend` | 4000 | node:20-alpine | API Express |
+| `backend` | 4000 / 9464 | node:20-alpine | API Express / Métricas Prometheus |
 | `postgres` | 5432 | postgres:16-alpine | Banco de dados |
+| `loki` | 3100 | grafana/loki:3.0.0 | Agregador de logs |
+| `prometheus` | 9090 | prom/prometheus:v2.51.0 | Coleta e armazena métricas (time-series) |
+| `tempo` | 4318 / 3201 | grafana/tempo:2.4.1 | Distributed tracing (recebe OTLP) |
+| `grafana` | 3200 | grafana/grafana:11.0.0 | Dashboards, logs, métricas, traces e alertas |
 
 ### Dockerfiles
 
@@ -544,13 +579,34 @@ JWT_ACCESS_EXPIRES_IN=15m
 JWT_REFRESH_EXPIRES_IN=7d
 PORT=4000
 NODE_ENV=development
-UPLOAD_DIR=./uploads
 MAX_FILE_SIZE=10485760
 
 # Frontend (inclui admin integrado)
 NEXT_PUBLIC_API_URL=http://localhost:4000
 NEXT_PUBLIC_APP_NAME=NotaSync
+NEXT_PUBLIC_GOOGLE_CLIENT_ID=<seu-google-client-id>  # Obter em console.cloud.google.com
+
+# Email (opcional — para "Esqueci minha senha")
+RESEND_API_KEY=re_xxxxxxxxxxxx              # Obter em resend.com (free tier: 100 emails/dia)
+EMAIL_FROM=NotaSync <noreply@seudominio.com>
+FRONTEND_URL=http://localhost:3000
+
+# Observabilidade (opcional — ativado automaticamente com docker compose)
+LOKI_URL=http://localhost:3100              # URL do Loki para envio de logs
+TEMPO_URL=http://localhost:4318             # URL do Tempo para envio de traces (OTLP HTTP)
 ```
+
+### Configuração de Integrações (opcional)
+
+Ambas são opcionais. O sistema funciona 100% sem elas (login email/senha + reset via log do backend).
+O passo-a-passo detalhado para gerar os tokens está no `README.md` raiz do projeto.
+
+| Integração | Env Var | Onde | Efeito sem configurar |
+|------------|---------|------|-----------------------|
+| Google OAuth | `NEXT_PUBLIC_GOOGLE_CLIENT_ID` | `frontend/.env.local` | Botão Google não aparece |
+| Resend (email) | `RESEND_API_KEY` | `backend/.env` | Token de reset aparece no log do backend |
+| Loki (logs) | `LOKI_URL` | `backend/.env` | Logs apenas no console (sem Grafana) |
+| Tempo (traces) | `TEMPO_URL` | `backend/.env` | Tracing desabilitado |
 
 ---
 
@@ -580,11 +636,11 @@ Após o setup, os containers Docker já existem. A partir daqui, basta **start/s
 ### Desenvolvimento Diário
 
 ```bash
-# Iniciar tudo (Postgres + Backend + Frontend)
+# Iniciar tudo (Postgres + Monitoramento + Backend + Frontend)
 npm run dev:all
 
 # OU iniciar apenas o que precisa:
-npm run dev:infra        # Apenas PostgreSQL (Docker)
+npm run dev:infra        # Todos os containers (Postgres + Loki + Prometheus + Tempo + Grafana)
 npm run dev:services     # Apenas Backend + Frontend (sem Docker)
 npm run dev:backend      # Apenas Backend
 npm run dev:frontend     # Apenas Frontend (inclui admin /admin/*)
@@ -596,13 +652,13 @@ npm run start
 ### Parar Serviços
 
 ```bash
-# Parar processos Node nas portas 3000, 4000
+# Parar processos Node nas portas 3000, 4000, 9464 (metrics)
 npm run kill
 
-# Parar processos + parar container (mantém container e dados)
+# Parar processos + parar todos os containers (mantém dados)
 npm run kill:all
 
-# Parar processos + remover container (mantém volumes/dados)
+# Parar processos + remover todos os containers (mantém volumes/dados)
 npm run kill:all:down
 
 # Reiniciar tudo (kill + start)
@@ -612,13 +668,13 @@ npm run restart
 ### Controle da Infra Docker
 
 ```bash
-# Parar container (mantém, dados preservados)
+# Parar todos os containers (mantém, dados preservados)
 npm run dev:infra:stop
 
-# Remover container (dados preservados nos volumes)
+# Remover todos os containers (dados preservados nos volumes)
 npm run dev:infra:down
 
-# PERIGO: remover container + APAGAR TODOS OS DADOS
+# PERIGO: remover todos os containers + APAGAR TODOS OS DADOS (banco, logs, métricas, traces)
 npm run dev:infra:reset
 
 # Rebuild das imagens (quando mudar Dockerfile)
@@ -641,30 +697,30 @@ npm run logs:backend
 |---------|-----------|
 | `npm run setup` | Setup completo automatizado (primeira vez) |
 | `npm run setup:env` | Cria arquivos .env a partir dos .env.example |
-| `npm run install:all` | Instala dependências de todos os projetos |
+| `npm run install:all` | Instala dependências da raiz + backend + frontend (um comando só) |
 
 ### Desenvolvimento
 
 | Comando | Descrição |
 |---------|-----------|
-| `npm run dev:all` | Inicia infra + todos os serviços |
+| `npm run dev:all` | Inicia todos os containers + backend + frontend |
 | `npm run dev:services` | Inicia backend + frontend (sem Docker) |
-| `npm run dev:infra` | Inicia PostgreSQL (Docker) |
+| `npm run dev:infra` | Inicia todos os containers (Postgres + Loki + Prometheus + Tempo + Grafana) |
 | `npm run dev:backend` | Inicia apenas o backend |
 | `npm run dev:frontend` | Inicia apenas o frontend (inclui admin /admin/*) |
-| `npm run start` | Inicia containers já existentes (sem rebuild) |
+| `npm run start` | Alias para dev:all |
 
 ### Controle
 
 | Comando | Descrição |
 |---------|-----------|
-| `npm run kill` | Mata processos nas portas 3000, 4000 |
-| `npm run kill:all` | Mata processos + para containers |
-| `npm run kill:all:down` | Mata processos + remove containers |
+| `npm run kill` | Mata processos nas portas 3000, 4000, 9464 |
+| `npm run kill:all` | Mata processos + para todos os containers |
+| `npm run kill:all:down` | Mata processos + remove todos os containers |
 | `npm run restart` | Mata processos e reinicia serviços |
-| `npm run dev:infra:stop` | Para container PostgreSQL (mantém) |
-| `npm run dev:infra:down` | Para e remove container (mantém volumes) |
-| `npm run dev:infra:reset` | Para, remove containers e APAGA volumes |
+| `npm run dev:infra:stop` | Para todos os containers (mantém) |
+| `npm run dev:infra:down` | Para e remove todos os containers (mantém volumes) |
+| `npm run dev:infra:reset` | Para, remove containers e APAGA todos os volumes |
 | `npm run dev:infra:rebuild` | Rebuild das imagens Docker |
 | `npm run logs` | Logs de todos os containers em tempo real |
 
@@ -727,7 +783,8 @@ npm run build
 │       ... trabalhar ...                                     │
 │  npm run kill:all       ← para tudo de novo                 │
 │                                                             │
-│  Dados do banco são PRESERVADOS entre sessões               │
+│  Containers: Postgres, Loki, Prometheus, Tempo, Grafana     │
+│  Dados do banco e métricas PRESERVADOS entre sessões        │
 └─────────────────────────────────────────────────────────────┘
                             │
                             ▼ (quando precisar limpar tudo)
@@ -801,8 +858,12 @@ npm run build
 - [ ] Helmet para headers de segurança
 - [ ] Validação Zod em toda rota
 - [ ] SQL injection prevenido pelo Prisma (queries parametrizadas)
-- [ ] Upload restrito a .pdf, tamanho máximo 10MB
+- [ ] Upload restrito a .pdf, tamanho máximo 10MB, processado em memória (sem salvar no disco)
 - [ ] Super Admin verificado por middleware `admin-only`
+- [ ] Google OAuth: access_token verificado via Google userinfo API (server-side)
+- [ ] Usuários Google-only não podem login com senha (mensagem orientativa)
+- [ ] Reset de senha via JWT com fingerprint do hash atual (auto-invalida após uso)
+- [ ] Endpoint forgot-password não revela se email existe (segurança contra enumeração)
 
 ---
 
@@ -842,8 +903,9 @@ Isso permite exibir no frontend valores com sinal e cor (verde=crédito, vermelh
 
 ```
 1. Usuário faz upload do PDF via /import
-2. Backend cria ImportJob (status: PENDING)
-3. PdfParserService extrai texto via pdfjs-dist (página a página)
+2. Backend recebe o arquivo em memória (multer memoryStorage, sem salvar no disco)
+3. Cria ImportJob (status: PENDING)
+4. PdfParserService extrai texto do buffer via pdfjs-dist (página a página)
 4. Parser identifica notas e extrai campos via regex (com lógica C/D)
 5. Para cada nota: verifica duplicata (user_id + note_number + trade_date)
    - Se já existe: pula (incrementa notesSkipped)
@@ -893,6 +955,162 @@ Quando o usuário fornecer uma **foto, screenshot ou mockup** como referência p
 | `design-system/` | **Biblioteca de referência** — tokens, componentes, showcases (somente leitura) |
 | `design-system/prompts/3-new-page.md` | **Metodologia** — receita de como analisar uma imagem e construir a página |
 | `frontend/` | **Destino** — onde a página é efetivamente criada (inclui admin /admin/*) |
+
+---
+
+## Observabilidade (Grafana + Loki + Prometheus + Tempo)
+
+### Arquitetura
+
+```
+┌──────────────────────────────────────────────────────────┐
+│                       GRAFANA :3200                       │
+│  5 dashboards: API Overview, Métricas Negócio,           │
+│       Logs Explorer, Node.js Runtime, Tracing (OTel)     │
+│  5 alertas: Error Rate, Slow Response, Login Brute,      │
+│             PDF Errors, High Memory                      │
+│  Correlação: Logs ↔ Traces (traceId) ↔ Métricas         │
+└──────┬──────────────┬──────────────┬─────────────────────┘
+       │              │              │
+  ┌────▼────┐   ┌─────▼─────┐  ┌────▼────┐
+  │  Loki   │   │Prometheus │  │  Tempo  │
+  │ :3100   │   │  :9090    │  │ :4318   │
+  └────▲────┘   └─────▲─────┘  └────▲────┘
+       │              │              │
+       │ winston-loki │ scrape :9464 │ OTLP HTTP
+       │              │              │
+  ┌────┴──────────────┴──────────────┴────┐
+  │           Backend :4000                │
+  │  request-logger.ts  → correlation_id + traceId
+  │  http-metrics.ts    → counters, histograms
+  │  tracing/index.ts   → OpenTelemetry SDK (auto HTTP/Express)
+  │  use cases          → spans customizados + business metrics
+  └────────────────────────────────────────┘
+```
+
+### Logs Estruturados (Winston)
+
+- **Dev**: formato texto legível com cores (`timestamp [level] [correlationId]: message`)
+- **Prod**: JSON estruturado (Loki consegue filtrar/buscar campos)
+- **Correlation ID**: UUID gerado por request via `AsyncLocalStorage`, propagado automaticamente para todos os logs
+- **Loki transport**: ativado quando `LOKI_URL` está definido no `.env`
+
+```json
+{
+  "timestamp": "2026-04-08T14:30:00Z",
+  "level": "info",
+  "service": "notasync-api",
+  "correlationId": "a1b2c3d4-...",
+  "message": "HTTP request",
+  "method": "POST",
+  "path": "/api/notes/import",
+  "statusCode": 200,
+  "durationMs": 1230
+}
+```
+
+### Métricas (prom-client)
+
+Expostas na porta `9464` (servidor HTTP separado), coletadas pelo Prometheus a cada 10s.
+
+| Métrica | Tipo | Labels | Descrição |
+|---------|------|--------|-----------|
+| `http_requests_total` | Counter | method, route, status_code | Total de requests HTTP |
+| `http_request_duration_seconds` | Histogram | method, route, status_code | Tempo de resposta (buckets p50-p99) |
+| `http_request_size_bytes` | Histogram | method, route | Tamanho do body da request |
+| `http_response_size_bytes` | Histogram | method, route | Tamanho do body da response |
+| `http_active_connections` | Gauge | — | Conexões HTTP ativas |
+| `pdf_imports_total` | Counter | status (success/error) | Importações de PDF |
+| `pdf_processing_duration_seconds` | Histogram | status | Tempo de processamento de PDF |
+| `login_attempts_total` | Counter | method (email/google), status (success/failure/blocked) | Tentativas de login |
+| `notes_created_total` | Counter | — | Notas de corretagem criadas |
+| `nodejs_*` | (automáticas) | — | CPU, heap, GC, event loop (via collectDefaultMetrics) |
+
+### Dashboards Grafana (auto-provisioned)
+
+| Dashboard | UID | Descrição |
+|-----------|-----|-----------|
+| API Overview | `notasync-api-overview` | Requests/s, latência p50/p95/p99, erros, status codes, top rotas |
+| Métricas de Negócio | `notasync-business-metrics` | PDFs importados, tempo processamento, logins, notas criadas |
+| Logs Explorer | `notasync-logs` | Volume por nível, todos os logs, filtro de erros, busca textual |
+| Node.js Runtime | `notasync-nodejs-runtime` | Heap, RSS, CPU, event loop lag, GC, active handles |
+| Tracing (OTel) | `notasync-tracing` | Busca de traces, latência por operação, error rate, service graph |
+
+### Alertas Configurados
+
+| Alerta | Condição | Severidade |
+|--------|----------|------------|
+| Alta taxa de erro | HTTP 5xx > 5% em 5min | Critical |
+| Tempo de resposta alto | p95 > 2s em 5min | Warning |
+| Brute force login | > 10 falhas/min em 2min | Critical |
+| Erros de importação PDF | > 3 erros em 5min | Warning |
+| Uso alto de memória | Heap > 512MB em 5min | Warning |
+
+### Tracing (OpenTelemetry + Tempo)
+
+**Distributed tracing** rastreia cada requisição ponta-a-ponta com spans detalhados:
+
+- **Auto-instrumentação**: HTTP (incoming/outgoing) e Express (rotas, middlewares) via `@opentelemetry/instrumentation-*`
+- **Spans customizados**: `ImportNotesUseCase.execute`, `PdfParser.parseBuffer`, `Repository.createMany` com atributos de negócio
+- **Correlação Logs ↔ Traces**: `traceId` propagado nos logs via `request-logger.ts`, clicável no Grafana Loki → abre trace no Tempo
+- **Exportação**: OTLP HTTP para Grafana Tempo (porta 4318)
+- **Bootstrap**: `initTracing()` é chamado **antes** de qualquer import de express/http para que a auto-instrumentação funcione
+
+```
+Request HTTP
+  └─ span: GET /api/notes  (auto: http + express)
+      ├─ span: auth middleware  (auto: express)
+      ├─ span: validate middleware  (auto: express)
+      └─ span: ImportNotesUseCase.execute  (custom)
+          ├─ span: PdfParser.parseBuffer  (custom)
+          ├─ span: Repository.createMany  (custom)
+          └─ atributos: fileName, fileSize, notesCreated, status
+```
+
+Ativação: adicionar `TEMPO_URL=http://localhost:4318` no `backend/.env`. Sem ela, tracing fica desabilitado silenciosamente.
+
+### Estrutura de Arquivos
+
+```
+monitoring/
+├── prometheus.yml                          # Config do Prometheus (scrape targets)
+├── loki-config.yml                         # Config do Loki (storage, schema)
+├── tempo-config.yml                        # Config do Tempo (OTLP receiver, storage)
+├── provisioning/
+│   ├── datasources/datasources.yml         # Prometheus + Loki + Tempo como fontes
+│   ├── dashboards/dashboards.yml           # Provider de dashboards
+│   └── alerting/alerting.yml               # 5 regras de alerta
+└── dashboards/
+    ├── 01-api-overview.json                # Dashboard HTTP
+    ├── 02-business-metrics.json            # Dashboard negócio
+    ├── 03-logs.json                        # Dashboard logs
+    ├── 04-nodejs-runtime.json              # Dashboard Node.js
+    └── 05-tracing.json                     # Dashboard Tracing (OpenTelemetry)
+```
+
+### Acesso
+
+| Serviço | URL | Login |
+|---------|-----|-------|
+| Grafana | http://localhost:3200 | admin / notasync |
+| Prometheus | http://localhost:9090 | — |
+| Loki | http://localhost:3100 | — |
+| Tempo | http://localhost:3201 | — |
+
+### Boas Práticas de Logging
+
+| Nível | Quando usar | Exemplo |
+|-------|------------|---------|
+| `error` | Algo quebrou, precisa ação | Falha DB, PDF corrompido |
+| `warn` | Inesperado mas tratado | Email não configurado, nota duplicada |
+| `info` | Eventos de negócio | Importação concluída, login, registro |
+| `debug` | Detalhes técnicos (só dev) | Payload parseado, queries |
+
+**Regras:**
+- Nunca logar payloads inteiros de request/response
+- Nunca logar tokens JWT, senhas ou dados sensíveis
+- Usar `correlation_id` para rastrear fluxo de uma request
+- Logar início e fim de operações caras, não cada passo interno
 
 ---
 

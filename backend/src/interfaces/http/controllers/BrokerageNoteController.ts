@@ -12,8 +12,9 @@ export class BrokerageNoteController {
 
     const result = await container.importNotesUseCase.execute({
       userId: authReq.userId,
-      fileName: req.file.filename,
+      fileName: req.file.originalname,
       fileSize: req.file.size,
+      fileBuffer: req.file.buffer,
     });
 
     res.status(201).json({
@@ -28,6 +29,8 @@ export class BrokerageNoteController {
     const authReq = req as AuthenticatedRequest;
     const page = parseInt(req.query.page as string) || 1;
     const limit = parseInt(req.query.limit as string) || 20;
+    const yearParam = typeof req.query.year === "string" ? parseInt(req.query.year) : undefined;
+    const year = yearParam && !isNaN(yearParam) ? yearParam : undefined;
 
     const result = await container.listNotesUseCase.execute({
       userId: authReq.userId,
@@ -36,6 +39,7 @@ export class BrokerageNoteController {
       startDate: typeof req.query.startDate === "string" ? req.query.startDate : undefined,
       endDate: typeof req.query.endDate === "string" ? req.query.endDate : undefined,
       noteNumber: typeof req.query.noteNumber === "string" ? req.query.noteNumber : undefined,
+      year,
     });
 
     res.json({ data: result.notes, message: "Notas carregadas", meta: result.meta });
@@ -53,7 +57,9 @@ export class BrokerageNoteController {
 
   async getNoteSummary(req: Request, res: Response): Promise<void> {
     const authReq = req as AuthenticatedRequest;
-    const summary = await container.getNoteSummaryUseCase.execute(authReq.userId);
+    const yearParam = typeof req.query.year === "string" ? parseInt(req.query.year) : undefined;
+    const year = yearParam && !isNaN(yearParam) ? yearParam : undefined;
+    const summary = await container.getNoteSummaryUseCase.execute(authReq.userId, year);
 
     res.json({ data: summary, message: "Resumo carregado" });
   }

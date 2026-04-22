@@ -62,7 +62,8 @@ export interface NoteSummary {
   totalExpenses: number;
   totalIrrfDayTrade: number;
   totalBmfFees: number;
-  notesByMonth: Array<{ month: string; count: number; tradeValue: number }>;
+  notesByMonth: Array<{ month: string; count: number; tradeValue: number; irrfDayTrade: number }>;
+  availableYears: number[];
 }
 
 export interface UserWithStatus extends User {

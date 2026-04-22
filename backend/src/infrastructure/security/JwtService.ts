@@ -33,4 +33,12 @@ export class JwtService {
   verifyRefreshToken(token: string): TokenPayload {
     return jwt.verify(token, config.JWT_REFRESH_SECRET) as TokenPayload;
   }
+
+  generateResetToken(userId: string, passwordFingerprint: string): string {
+    return jwt.sign({ userId, fp: passwordFingerprint }, config.JWT_ACCESS_SECRET, { expiresIn: 3600 });
+  }
+
+  verifyResetToken(token: string): { userId: string; fp: string } {
+    return jwt.verify(token, config.JWT_ACCESS_SECRET) as { userId: string; fp: string };
+  }
 }

@@ -1,19 +1,20 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useCallback } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/hooks/useAuth";
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Logo } from "@/components/layout/Logo";
 import { AlertCircle, Loader2 } from "lucide-react";
+import { GoogleLoginButton } from "@/components/auth/GoogleLoginButton";
+import { isGoogleAuthEnabled } from "@/components/providers/GoogleOAuthWrapper";
 
 export default function LoginPage() {
   const router = useRouter();
-  const { login } = useAuth();
+  const { login, loginWithGoogle } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -32,6 +33,19 @@ export default function LoginPage() {
       setLoading(false);
     }
   };
+
+  const handleGoogleSuccess = useCallback(async (credential: string) => {
+    setError("");
+    setLoading(true);
+    try {
+      await loginWithGoogle(credential);
+      router.push("/dashboard");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erro ao fazer login com Google");
+    } finally {
+      setLoading(false);
+    }
+  }, [loginWithGoogle, router]);
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
@@ -65,7 +79,15 @@ export default function LoginPage() {
                 />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="password">Senha</Label>
+                <div className="flex items-center justify-between">
+                  <Label htmlFor="password">Senha</Label>
+                  <Link
+                    href="/forgot-password"
+                    className="text-xs font-medium text-primary hover:underline"
+                  >
+                    Esqueci minha senha
+                  </Link>
+                </div>
                 <Input
                   id="password"
                   type="password"
@@ -84,6 +106,22 @@ export default function LoginPage() {
                 Entrar
               </button>
             </form>
+
+            {isGoogleAuthEnabled && (
+              <>
+                <div className="relative my-5">
+                  <div className="absolute inset-0 flex items-center">
+                    <span className="w-full border-t" />
+                  </div>
+                  <div className="relative flex justify-center text-xs uppercase">
+                    <span className="bg-card px-2 text-muted-foreground">ou continue com</span>
+                  </div>
+                </div>
+
+                <GoogleLoginButton onSuccess={handleGoogleSuccess} disabled={loading} />
+              </>
+            )}
+
             <p className="mt-4 text-center text-sm text-muted-foreground">
               Não tem conta?{" "}
               <Link href="/register" className="font-medium text-primary hover:underline">

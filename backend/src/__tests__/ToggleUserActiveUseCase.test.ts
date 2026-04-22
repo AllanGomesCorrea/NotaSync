@@ -15,6 +15,7 @@ function mockUser(overrides: Partial<User> = {}): User {
     name: "Test User",
     email: "test@test.com",
     passwordHash: "hashed",
+    googleId: null,
     role: UserRole.USER,
     isActive: true,
     createdAt: new Date(),
@@ -27,6 +28,7 @@ function createMockRepo(overrides: Partial<IUserRepository> = {}): IUserReposito
   return {
     findById: vi.fn().mockResolvedValue(mockUser()),
     findByEmail: vi.fn(),
+    findByGoogleId: vi.fn(),
     create: vi.fn(),
     update: vi.fn(),
     findAll: vi.fn(),

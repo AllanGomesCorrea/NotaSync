@@ -56,6 +56,7 @@ export interface NoteFilters {
   startDate?: Date;
   endDate?: Date;
   noteNumber?: string;
+  year?: number;
 }
 
 export interface NoteSummary {
@@ -65,7 +66,8 @@ export interface NoteSummary {
   totalExpenses: number;
   totalIrrfDayTrade: number;
   totalBmfFees: number;
-  notesByMonth: Array<{ month: string; count: number; tradeValue: number }>;
+  notesByMonth: Array<{ month: string; count: number; tradeValue: number; irrfDayTrade: number }>;
+  availableYears: number[];
 }
 
 export interface IBrokerageNoteRepository {
@@ -74,8 +76,9 @@ export interface IBrokerageNoteRepository {
   findById(id: string): Promise<BrokerageNote | null>;
   findByIdWithOperations(id: string): Promise<(BrokerageNote & { operations: NoteOperation[] }) | null>;
   findAll(filters: NoteFilters, page: number, limit: number): Promise<{ notes: BrokerageNote[]; total: number }>;
-  getSummary(userId: string): Promise<NoteSummary>;
+  getSummary(userId: string, year?: number): Promise<NoteSummary>;
   getOperations(noteId: string): Promise<NoteOperation[]>;
   countByUser(userId: string): Promise<number>;
   countAll(): Promise<number>;
+  getAvailableYears(userId?: string): Promise<number[]>;
 }

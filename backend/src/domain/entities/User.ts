@@ -4,7 +4,8 @@ export interface User {
   id: string;
   name: string;
   email: string;
-  passwordHash: string;
+  passwordHash: string | null;
+  googleId: string | null;
   role: UserRole;
   isActive: boolean;
   createdAt: Date;

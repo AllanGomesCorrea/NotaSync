@@ -26,7 +26,8 @@ function toUser(row: {
   id: string;
   name: string;
   email: string;
-  password_hash: string;
+  password_hash: string | null;
+  google_id: string | null;
   role: string;
   is_active: boolean;
   created_at: Date;
@@ -37,6 +38,7 @@ function toUser(row: {
     name: row.name,
     email: row.email,
     passwordHash: row.password_hash,
+    googleId: row.google_id,
     role: row.role as User["role"],
     isActive: row.is_active,
     createdAt: row.created_at,
@@ -55,12 +57,18 @@ export class PrismaUserRepository implements IUserRepository {
     return row ? toUser(row) : null;
   }
 
+  async findByGoogleId(googleId: string): Promise<User | null> {
+    const row = await prisma.user.findUnique({ where: { google_id: googleId } });
+    return row ? toUser(row) : null;
+  }
+
   async create(data: CreateUserData): Promise<UserPublic> {
     const row = await prisma.user.create({
       data: {
         name: data.name,
         email: data.email,
-        password_hash: data.passwordHash,
+        password_hash: data.passwordHash ?? null,
+        google_id: data.googleId ?? null,
         role: (data.role as "SUPER_ADMIN" | "USER") ?? "USER",
       },
     });
@@ -69,16 +77,15 @@ export class PrismaUserRepository implements IUserRepository {
 
   async update(
     id: string,
-    data: Partial<Pick<User, "name" | "email" | "passwordHash">>,
+    data: Partial<Pick<User, "name" | "email" | "passwordHash" | "googleId">>,
   ): Promise<UserPublic> {
-    const row = await prisma.user.update({
-      where: { id },
-      data: {
-        ...(data.name && { name: data.name }),
-        ...(data.email && { email: data.email }),
-        ...(data.passwordHash && { password_hash: data.passwordHash }),
-      },
-    });
+    const updateData: Record<string, unknown> = {};
+    if (data.name) updateData.name = data.name;
+    if (data.email) updateData.email = data.email;
+    if (data.passwordHash) updateData.password_hash = data.passwordHash;
+    if (data.googleId !== undefined) updateData.google_id = data.googleId;
+
+    const row = await prisma.user.update({ where: { id }, data: updateData });
     return toUserPublic(row);
   }
 

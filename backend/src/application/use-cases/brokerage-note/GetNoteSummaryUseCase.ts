@@ -3,7 +3,7 @@ import { IBrokerageNoteRepository, NoteSummary } from "../../../domain/repositor
 export class GetNoteSummaryUseCase {
   constructor(private readonly noteRepository: IBrokerageNoteRepository) {}
 
-  async execute(userId: string): Promise<NoteSummary> {
-    return this.noteRepository.getSummary(userId);
+  async execute(userId: string, year?: number): Promise<NoteSummary> {
+    return this.noteRepository.getSummary(userId, year);
   }
 }

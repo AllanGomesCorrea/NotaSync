@@ -1,19 +1,40 @@
 import { config } from "./shared/config";
-import { logger } from "./shared/logger";
-import { app } from "./interfaces/app";
+import { initTracing, stopTracing } from "./shared/tracing";
 
-const server = app.listen(config.PORT, () => {
-  logger.info(`NotaSync API rodando na porta ${config.PORT} [${config.NODE_ENV}]`);
-  logger.info(`Health check: http://localhost:${config.PORT}/api/health`);
-});
+async function bootstrap() {
+  await initTracing();
 
-const shutdown = () => {
-  logger.info("Encerrando servidor...");
-  server.close(() => {
-    logger.info("Servidor encerrado.");
-    process.exit(0);
+  const { logger, addLokiTransport } = await import("./shared/logger");
+  const { app } = await import("./interfaces/app");
+  const { startMetricsServer } = await import("./shared/metrics");
+
+  if (config.LOKI_URL) {
+    addLokiTransport(config.LOKI_URL);
+  }
+
+  const server = app.listen(config.PORT, () => {
+    logger.info("NotaSync API iniciada", {
+      port: config.PORT,
+      env: config.NODE_ENV,
+      loki: config.LOKI_URL ? "connected" : "disabled",
+      tempo: config.TEMPO_URL ? "connected" : "disabled",
+      metrics: "enabled",
+    });
   });
-};
 
-process.on("SIGTERM", shutdown);
-process.on("SIGINT", shutdown);
+  startMetricsServer();
+
+  const shutdown = async () => {
+    logger.info("Encerrando servidor...");
+    server.close(async () => {
+      await stopTracing();
+      logger.info("Servidor encerrado.");
+      process.exit(0);
+    });
+  };
+
+  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", shutdown);
+}
+
+bootstrap();

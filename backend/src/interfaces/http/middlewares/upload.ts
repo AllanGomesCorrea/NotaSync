@@ -1,18 +1,7 @@
 import multer from "multer";
-import path from "path";
-import crypto from "crypto";
 import { config } from "../../../shared/config";
 
-const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => {
-    cb(null, path.resolve(config.UPLOAD_DIR));
-  },
-  filename: (_req, file, cb) => {
-    const unique = crypto.randomUUID();
-    const ext = path.extname(file.originalname);
-    cb(null, `${unique}${ext}`);
-  },
-});
+const storage = multer.memoryStorage();
 
 export const uploadPdf = multer({
   storage,

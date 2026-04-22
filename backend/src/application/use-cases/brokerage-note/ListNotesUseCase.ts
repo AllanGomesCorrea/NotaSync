@@ -8,6 +8,7 @@ interface ListNotesInput {
   startDate?: string;
   endDate?: string;
   noteNumber?: string;
+  year?: number;
 }
 
 interface ListNotesOutput {
@@ -24,6 +25,7 @@ export class ListNotesUseCase {
       ...(input.startDate && { startDate: new Date(input.startDate) }),
       ...(input.endDate && { endDate: new Date(input.endDate) }),
       ...(input.noteNumber && { noteNumber: input.noteNumber }),
+      ...(input.year && { year: input.year }),
     };
 
     const { notes, total } = await this.noteRepository.findAll(

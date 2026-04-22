@@ -6,9 +6,13 @@ import { config } from "../shared/config";
 import { apiRoutes } from "./http/routes";
 import { errorHandler } from "./http/middlewares/error-handler";
 import { apiRateLimiter } from "./http/middlewares/rate-limit";
+import { requestLogger } from "./http/middlewares/request-logger";
+import { httpMetrics } from "./http/middlewares/http-metrics";
 
 const app = express();
 
+app.use(requestLogger);
+app.use(httpMetrics);
 app.use(helmet());
 app.use(
   cors({

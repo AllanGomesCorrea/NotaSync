@@ -183,12 +183,15 @@ export class PrismaBrokerageNoteRepository implements IBrokerageNoteRepository {
     const where: Record<string, unknown> = {};
     if (filters.userId) where.user_id = filters.userId;
     if (filters.noteNumber) where.note_number = { contains: filters.noteNumber };
-    if (filters.startDate || filters.endDate) {
-      where.trade_date = {
-        ...(filters.startDate && { gte: filters.startDate }),
-        ...(filters.endDate && { lte: filters.endDate }),
-      };
+
+    const dateCond: Record<string, Date> = {};
+    if (filters.startDate) dateCond.gte = filters.startDate;
+    if (filters.endDate) dateCond.lte = filters.endDate;
+    if (filters.year) {
+      dateCond.gte = new Date(filters.year, 0, 1);
+      dateCond.lt = new Date(filters.year + 1, 0, 1);
     }
+    if (Object.keys(dateCond).length) where.trade_date = dateCond;
 
     const [rows, total] = await Promise.all([
       prisma.brokerageNote.findMany({
@@ -206,48 +209,93 @@ export class PrismaBrokerageNoteRepository implements IBrokerageNoteRepository {
     };
   }
 
-  async getSummary(userId: string): Promise<NoteSummary> {
-    const [stats, notesByMonth] = await Promise.all([
-      prisma.$queryRaw<Array<{
-        total_count: bigint;
-        sum_trade_value: Decimal | null;
-        sum_sell_available: Decimal | null;
-        sum_buy_available: Decimal | null;
-        sum_net_total_note: Decimal | null;
-        sum_total_expenses: Decimal | null;
-        sum_irrf_day_trade: Decimal | null;
-        sum_bmf_fees: Decimal | null;
-        sum_bmf_registration_fee: Decimal | null;
-      }>>`
-        SELECT
-          COUNT(*)::bigint as total_count,
-          SUM(trade_value) as sum_trade_value,
-          SUM(sell_available) as sum_sell_available,
-          SUM(buy_available) as sum_buy_available,
-          SUM(net_total_note) as sum_net_total_note,
-          SUM(total_expenses) as sum_total_expenses,
-          SUM(irrf_day_trade) as sum_irrf_day_trade,
-          SUM(bmf_fees) as sum_bmf_fees,
-          SUM(bmf_registration_fee) as sum_bmf_registration_fee
-        FROM brokerage_notes
-        WHERE user_id = ${userId}
-      `,
-      prisma.$queryRaw<Array<{
-        month: string;
-        count: bigint;
-        net_total: Decimal | null;
-      }>>`
-        SELECT
-          TO_CHAR(trade_date, 'YYYY-MM') as month,
-          COUNT(*)::bigint as count,
-          SUM(net_total_note) as net_total
-        FROM brokerage_notes
-        WHERE user_id = ${userId}
-        GROUP BY TO_CHAR(trade_date, 'YYYY-MM')
-        ORDER BY month DESC
-        LIMIT 12
-      `,
-    ]);
+  async getSummary(userId: string, year?: number): Promise<NoteSummary> {
+    const yearStart = year ? new Date(year, 0, 1) : null;
+    const yearEnd = year ? new Date(year + 1, 0, 1) : null;
+
+    type StatsRow = {
+      total_count: bigint;
+      sum_trade_value: Decimal | null;
+      sum_sell_available: Decimal | null;
+      sum_buy_available: Decimal | null;
+      sum_net_total_note: Decimal | null;
+      sum_total_expenses: Decimal | null;
+      sum_irrf_day_trade: Decimal | null;
+      sum_bmf_fees: Decimal | null;
+      sum_bmf_registration_fee: Decimal | null;
+    };
+
+    type MonthRow = {
+      month: string;
+      count: bigint;
+      net_total: Decimal | null;
+      irrf_dt: Decimal | null;
+    };
+
+    const statsQuery = yearStart
+      ? prisma.$queryRaw<StatsRow[]>`
+          SELECT
+            COUNT(*)::bigint as total_count,
+            SUM(trade_value) as sum_trade_value,
+            SUM(sell_available) as sum_sell_available,
+            SUM(buy_available) as sum_buy_available,
+            SUM(net_total_note) as sum_net_total_note,
+            SUM(total_expenses) as sum_total_expenses,
+            SUM(irrf_day_trade) as sum_irrf_day_trade,
+            SUM(bmf_fees) as sum_bmf_fees,
+            SUM(bmf_registration_fee) as sum_bmf_registration_fee
+          FROM brokerage_notes
+          WHERE user_id = ${userId} AND trade_date >= ${yearStart} AND trade_date < ${yearEnd}
+        `
+      : prisma.$queryRaw<StatsRow[]>`
+          SELECT
+            COUNT(*)::bigint as total_count,
+            SUM(trade_value) as sum_trade_value,
+            SUM(sell_available) as sum_sell_available,
+            SUM(buy_available) as sum_buy_available,
+            SUM(net_total_note) as sum_net_total_note,
+            SUM(total_expenses) as sum_total_expenses,
+            SUM(irrf_day_trade) as sum_irrf_day_trade,
+            SUM(bmf_fees) as sum_bmf_fees,
+            SUM(bmf_registration_fee) as sum_bmf_registration_fee
+          FROM brokerage_notes
+          WHERE user_id = ${userId}
+        `;
+
+    const monthQuery = yearStart
+      ? prisma.$queryRaw<MonthRow[]>`
+          SELECT
+            TO_CHAR(trade_date, 'YYYY-MM') as month,
+            COUNT(*)::bigint as count,
+            SUM(net_total_note) as net_total,
+            SUM(irrf_day_trade) as irrf_dt
+          FROM brokerage_notes
+          WHERE user_id = ${userId} AND trade_date >= ${yearStart} AND trade_date < ${yearEnd}
+          GROUP BY TO_CHAR(trade_date, 'YYYY-MM')
+          ORDER BY month DESC
+          LIMIT 12
+        `
+      : prisma.$queryRaw<MonthRow[]>`
+          SELECT
+            TO_CHAR(trade_date, 'YYYY-MM') as month,
+            COUNT(*)::bigint as count,
+            SUM(net_total_note) as net_total,
+            SUM(irrf_day_trade) as irrf_dt
+          FROM brokerage_notes
+          WHERE user_id = ${userId}
+          GROUP BY TO_CHAR(trade_date, 'YYYY-MM')
+          ORDER BY month DESC
+          LIMIT 12
+        `;
+
+    const yearsQuery = prisma.$queryRaw<Array<{ yr: number }>>`
+      SELECT DISTINCT EXTRACT(YEAR FROM trade_date)::int as yr
+      FROM brokerage_notes
+      WHERE user_id = ${userId}
+      ORDER BY yr DESC
+    `;
+
+    const [stats, notesByMonth, yearsRows] = await Promise.all([statsQuery, monthQuery, yearsQuery]);
 
     const s = stats[0];
     const rawTradeValue = s?.sum_trade_value?.toNumber() ?? 0;
@@ -268,7 +316,9 @@ export class PrismaBrokerageNoteRepository implements IBrokerageNoteRepository {
         month: r.month,
         count: Number(r.count),
         tradeValue: r.net_total?.toNumber() ?? 0,
+        irrfDayTrade: r.irrf_dt?.toNumber() ?? 0,
       })),
+      availableYears: yearsRows.map((r) => r.yr),
     };
   }
 
@@ -285,5 +335,16 @@ export class PrismaBrokerageNoteRepository implements IBrokerageNoteRepository {
 
   async countAll(): Promise<number> {
     return prisma.brokerageNote.count();
+  }
+
+  async getAvailableYears(userId?: string): Promise<number[]> {
+    const rows = userId
+      ? await prisma.$queryRaw<Array<{ yr: number }>>`
+          SELECT DISTINCT EXTRACT(YEAR FROM trade_date)::int as yr
+          FROM brokerage_notes WHERE user_id = ${userId} ORDER BY yr DESC`
+      : await prisma.$queryRaw<Array<{ yr: number }>>`
+          SELECT DISTINCT EXTRACT(YEAR FROM trade_date)::int as yr
+          FROM brokerage_notes ORDER BY yr DESC`;
+    return rows.map((r) => r.yr);
   }
 }

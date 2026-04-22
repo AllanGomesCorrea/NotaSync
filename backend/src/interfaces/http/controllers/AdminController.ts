@@ -29,9 +29,20 @@ export class AdminController {
     res.json({ data: null, message: "Usuário excluído com sucesso" });
   }
 
+  async resetUserPassword(req: Request, res: Response): Promise<void> {
+    const { newPassword } = req.body;
+    const user = await container.resetUserPasswordUseCase.execute(
+      String(req.params.id),
+      String(newPassword),
+    );
+    res.json({ data: user, message: "Senha do usuário redefinida com sucesso" });
+  }
+
   async listAllNotes(req: Request, res: Response): Promise<void> {
     const page = parseInt(req.query.page as string) || 1;
     const limit = parseInt(req.query.limit as string) || 20;
+    const yearParam = typeof req.query.year === "string" ? parseInt(req.query.year) : undefined;
+    const year = yearParam && !isNaN(yearParam) ? yearParam : undefined;
 
     const result = await container.listAllNotesUseCase.execute({
       page,
@@ -40,6 +51,7 @@ export class AdminController {
       startDate: typeof req.query.startDate === "string" ? req.query.startDate : undefined,
       endDate: typeof req.query.endDate === "string" ? req.query.endDate : undefined,
       noteNumber: typeof req.query.noteNumber === "string" ? req.query.noteNumber : undefined,
+      year,
     });
 
     res.json({ data: result.notes, message: "Notas carregadas", meta: result.meta });
@@ -48,5 +60,10 @@ export class AdminController {
   async getSystemStats(_req: Request, res: Response): Promise<void> {
     const stats = await container.getSystemStatsUseCase.execute();
     res.json({ data: stats, message: "Estatísticas carregadas" });
+  }
+
+  async getAvailableYears(_req: Request, res: Response): Promise<void> {
+    const years = await container.noteRepository.getAvailableYears();
+    res.json({ data: years, message: "Anos disponíveis" });
   }
 }

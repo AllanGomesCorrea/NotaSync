@@ -15,6 +15,7 @@ const mockUser = {
   name: "Test User",
   email: "test@test.com",
   passwordHash: "",
+  googleId: null as string | null,
   role: UserRole.USER,
   isActive: true,
   createdAt: new Date(),
@@ -25,6 +26,7 @@ function createMockUserRepo(overrides: Partial<IUserRepository> = {}): IUserRepo
   return {
     findById: vi.fn(),
     findByEmail: vi.fn(),
+    findByGoogleId: vi.fn(),
     create: vi.fn(),
     update: vi.fn(),
     findAll: vi.fn(),
@@ -77,6 +79,18 @@ describe("LoginUseCase", () => {
     await expect(
       loginUseCase.execute({ email: "test@test.com", password: "wrongpassword" }),
     ).rejects.toThrow("E-mail ou senha inválidos");
+  });
+
+  it("should throw when user has no password (Google-only account)", async () => {
+    const googleOnlyUser = { ...mockUser, passwordHash: null, googleId: "g-123" };
+    userRepo = createMockUserRepo({
+      findByEmail: vi.fn().mockResolvedValue(googleOnlyUser),
+    });
+    loginUseCase = new LoginUseCase(userRepo, hasher, jwt);
+
+    await expect(
+      loginUseCase.execute({ email: "test@test.com", password: "password123" }),
+    ).rejects.toThrow("Esta conta usa login pelo Google");
   });
 
   it("should throw when account is deactivated", async () => {

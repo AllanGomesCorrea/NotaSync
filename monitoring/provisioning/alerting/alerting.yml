@@ -1,0 +1,146 @@
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: NotaSync Alerts
+    folder: NotaSync
+    interval: 1m
+    rules:
+      - uid: notasync-error-rate
+        title: "Alta taxa de erro (> 5%)"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: PBFA97CFB590B2093
+            model:
+              expr: "sum(rate(http_requests_total{app=\"notasync-api\",status_code=~\"5..\"}[5m]))"
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: PBFA97CFB590B2093
+            model:
+              expr: "sum(rate(http_requests_total{app=\"notasync-api\"}[5m]))"
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: math
+              expression: "$A / $B * 100"
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [5]
+        noDataState: OK
+        execErrState: Alerting
+        for: 5m
+        annotations:
+          summary: "Taxa de erro HTTP 5xx está acima de 5% nos últimos 5 minutos"
+        labels:
+          severity: critical
+
+      - uid: notasync-slow-response
+        title: "Tempo de resposta alto (p95 > 2s)"
+        condition: A
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: PBFA97CFB590B2093
+            model:
+              expr: "histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket{app=\"notasync-api\"}[5m])) by (le))"
+              intervalMs: 1000
+              maxDataPoints: 43200
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [2]
+        noDataState: OK
+        execErrState: Alerting
+        for: 5m
+        annotations:
+          summary: "Tempo de resposta p95 está acima de 2 segundos nos últimos 5 minutos"
+        labels:
+          severity: warning
+
+      - uid: notasync-login-failures
+        title: "Muitas falhas de login (> 10/min)"
+        condition: A
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 60
+              to: 0
+            datasourceUid: PBFA97CFB590B2093
+            model:
+              expr: "sum(increase(login_attempts_total{status=\"failure\"}[1m]))"
+              intervalMs: 1000
+              maxDataPoints: 43200
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [10]
+        noDataState: OK
+        execErrState: Alerting
+        for: 2m
+        annotations:
+          summary: "Mais de 10 tentativas de login falhas por minuto — possível brute force"
+        labels:
+          severity: critical
+
+      - uid: notasync-pdf-errors
+        title: "Erros de importação de PDF"
+        condition: A
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: PBFA97CFB590B2093
+            model:
+              expr: "increase(pdf_imports_total{status=\"error\"}[5m])"
+              intervalMs: 1000
+              maxDataPoints: 43200
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [3]
+        noDataState: OK
+        execErrState: Alerting
+        for: 5m
+        annotations:
+          summary: "Mais de 3 erros de importação de PDF nos últimos 5 minutos"
+        labels:
+          severity: warning
+
+      - uid: notasync-high-memory
+        title: "Uso alto de memória (heap > 512MB)"
+        condition: A
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: PBFA97CFB590B2093
+            model:
+              expr: "nodejs_heap_size_used_bytes{app=\"notasync-api\"}"
+              intervalMs: 1000
+              maxDataPoints: 43200
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [536870912]
+        noDataState: OK
+        execErrState: Alerting
+        for: 5m
+        annotations:
+          summary: "Heap do Node.js acima de 512MB — possível memory leak"
+        labels:
+          severity: warning

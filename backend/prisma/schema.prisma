@@ -23,7 +23,8 @@ model User {
   id            String   @id @default(uuid())
   name          String
   email         String   @unique
-  password_hash String
+  password_hash String?
+  google_id     String?  @unique
   role          UserRole @default(USER)
   is_active     Boolean  @default(true)
   created_at    DateTime @default(now())

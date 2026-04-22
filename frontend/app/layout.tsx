@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { DM_Serif_Display } from "next/font/google";
+import { GoogleOAuthWrapper } from "@/components/providers/GoogleOAuthWrapper";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -32,7 +33,7 @@ export default function RootLayout({
       <body
         className={`${geistSans.variable} ${geistMono.variable} ${dmSerif.variable} antialiased`}
       >
-        {children}
+        <GoogleOAuthWrapper>{children}</GoogleOAuthWrapper>
       </body>
     </html>
   );

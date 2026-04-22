@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { api } from "@/lib/api";
 import type { NoteSummary, ApiResponse } from "@/types";
-import { FileText, TrendingDown, DollarSign, Loader2, Receipt, Landmark } from "lucide-react";
+import { FileText, DollarSign, Loader2, Receipt, Landmark } from "lucide-react";
+import { YearFilter } from "@/components/filters/YearFilter";
 
 function formatCurrency(value: number) {
   return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL", signDisplay: "exceptZero" }).format(value);
@@ -13,13 +14,23 @@ function formatCurrency(value: number) {
 export default function DashboardPage() {
   const [summary, setSummary] = useState<NoteSummary | null>(null);
   const [loading, setLoading] = useState(true);
+  const [year, setYear] = useState<number | null>(null);
+  const [availableYears, setAvailableYears] = useState<number[]>([]);
 
   useEffect(() => {
-    api.fetch<ApiResponse<NoteSummary>>("/api/notes/summary")
-      .then((res) => setSummary(res.data))
+    setLoading(true);
+    const params = new URLSearchParams();
+    if (year) params.set("year", String(year));
+    api.fetch<ApiResponse<NoteSummary>>(`/api/notes/summary?${params}`)
+      .then((res) => {
+        setSummary(res.data);
+        if (res.data.availableYears?.length) {
+          setAvailableYears(res.data.availableYears);
+        }
+      })
       .catch(() => {})
       .finally(() => setLoading(false));
-  }, []);
+  }, [year]);
 
   if (loading) {
     return (
@@ -62,11 +73,14 @@ export default function DashboardPage() {
 
   return (
     <div>
-      <div className="mb-8">
-        <h1 className="font-serif text-2xl tracking-tight">Dashboard</h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Resumo das suas notas de corretagem importadas.
-        </p>
+      <div className="mb-8 flex items-center justify-between">
+        <div>
+          <h1 className="font-serif text-2xl tracking-tight">Dashboard</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Resumo das suas notas de corretagem importadas.
+          </p>
+        </div>
+        <YearFilter availableYears={availableYears} year={year} onChange={setYear} />
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -93,6 +107,13 @@ export default function DashboardPage() {
             <CardTitle>Líquido por Mês</CardTitle>
           </CardHeader>
           <CardContent>
+            <div className="mb-2 flex items-center gap-4 text-xs font-medium text-muted-foreground">
+              <span className="w-20 shrink-0">Período</span>
+              <span className="flex-1">Líquido</span>
+              <span className="w-28 shrink-0 text-right">Valor</span>
+              <span className="w-24 shrink-0 text-right">IRRF DT</span>
+              <span className="w-12 shrink-0 text-right">Notas</span>
+            </div>
             <div className="space-y-3">
               {summary.notesByMonth.map((m) => {
                 const absValues = summary.notesByMonth.map((x) => Math.abs(x.tradeValue || 0));
@@ -114,6 +135,9 @@ export default function DashboardPage() {
                     </div>
                     <span className={`w-28 shrink-0 text-right text-sm font-medium ${isNeg ? "text-red-600" : "text-emerald-600"}`}>
                       {formatCurrency(m.tradeValue)}
+                    </span>
+                    <span className="w-24 shrink-0 text-right text-xs font-mono text-amber-600">
+                      {formatCurrency(m.irrfDayTrade)}
                     </span>
                     <span className="w-12 shrink-0 text-right text-xs text-muted-foreground">
                       {m.count} nota{m.count !== 1 && "s"}

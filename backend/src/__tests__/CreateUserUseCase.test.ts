@@ -13,6 +13,7 @@ function createMockUserRepo(overrides: Partial<IUserRepository> = {}): IUserRepo
   return {
     findById: vi.fn(),
     findByEmail: vi.fn().mockResolvedValue(null),
+    findByGoogleId: vi.fn(),
     create: vi.fn().mockImplementation((data) => ({
       id: "new-user-id",
       name: data.name,

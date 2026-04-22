@@ -13,9 +13,13 @@ const envSchema = z.object({
   NODE_ENV: z
     .enum(["development", "production", "test"])
     .default("development"),
-  UPLOAD_DIR: z.string().default("./uploads"),
   MAX_FILE_SIZE: z.coerce.number().default(10485760),
   CORS_ORIGINS: z.string().default("http://localhost:3000"),
+  RESEND_API_KEY: z.string().optional(),
+  EMAIL_FROM: z.string().optional(),
+  FRONTEND_URL: z.string().default("http://localhost:3000"),
+  LOKI_URL: z.string().optional(),
+  TEMPO_URL: z.string().optional(),
 });
 
 const parsed = envSchema.safeParse(process.env);

@@ -2,6 +2,7 @@ import { IUserRepository } from "../../../domain/repositories";
 import { PasswordHasher } from "../../../infrastructure/security/PasswordHasher";
 import { JwtService } from "../../../infrastructure/security/JwtService";
 import { AppError } from "../../../shared/errors/AppError";
+import { loginAttemptsTotal } from "../../../shared/metrics";
 
 interface LoginInput {
   email: string;
@@ -29,7 +30,13 @@ export class LoginUseCase {
   async execute(input: LoginInput): Promise<LoginOutput> {
     const user = await this.userRepository.findByEmail(input.email);
     if (!user) {
+      loginAttemptsTotal.inc({ method: "email", status: "failure" });
       throw AppError.unauthorized("E-mail ou senha inválidos");
+    }
+
+    if (!user.passwordHash) {
+      loginAttemptsTotal.inc({ method: "email", status: "failure" });
+      throw AppError.unauthorized("Esta conta usa login pelo Google. Use o botão 'Entrar com Google'.");
     }
 
     const passwordValid = await this.passwordHasher.compare(
@@ -37,12 +44,16 @@ export class LoginUseCase {
       user.passwordHash,
     );
     if (!passwordValid) {
+      loginAttemptsTotal.inc({ method: "email", status: "failure" });
       throw AppError.unauthorized("E-mail ou senha inválidos");
     }
 
     if (!user.isActive) {
+      loginAttemptsTotal.inc({ method: "email", status: "blocked" });
       throw AppError.forbidden("Sua conta está desativada. Contate o administrador.");
     }
+
+    loginAttemptsTotal.inc({ method: "email", status: "success" });
 
     const tokenPayload = { userId: user.id, role: user.role };
     const accessToken = this.jwtService.generateAccessToken(tokenPayload);

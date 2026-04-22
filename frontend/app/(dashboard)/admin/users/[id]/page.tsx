@@ -8,7 +8,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import type { UserWithStatus, ApiResponse } from "@/types";
-import { ArrowLeft, Loader2, ShieldAlert, ShieldCheck, Trash2 } from "lucide-react";
+import { ArrowLeft, Loader2, ShieldAlert, ShieldCheck, Trash2, KeyRound } from "lucide-react";
+import { Input } from "@/components/ui/input";
 
 export default function AdminUserDetailPage() {
   const params = useParams();
@@ -18,6 +19,10 @@ export default function AdminUserDetailPage() {
   const [toggling, setToggling] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [resettingPwd, setResettingPwd] = useState(false);
+  const [newPassword, setNewPassword] = useState("");
+  const [showPwdForm, setShowPwdForm] = useState(false);
+  const [pwdMsg, setPwdMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
     api.fetch<ApiResponse<UserWithStatus>>(`/api/admin/users/${params.id}`)
@@ -52,6 +57,29 @@ export default function AdminUserDetailPage() {
     } catch {
       setDeleting(false);
       setConfirmDelete(false);
+    }
+  };
+
+  const handleResetPassword = async () => {
+    if (!user || newPassword.length < 6) {
+      setPwdMsg({ ok: false, text: "A senha deve ter no mínimo 6 caracteres." });
+      return;
+    }
+    setResettingPwd(true);
+    setPwdMsg(null);
+    try {
+      await api.fetch<ApiResponse<UserWithStatus>>(`/api/admin/users/${user.id}/password`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ newPassword }),
+      });
+      setPwdMsg({ ok: true, text: "Senha redefinida com sucesso." });
+      setNewPassword("");
+      setShowPwdForm(false);
+    } catch {
+      setPwdMsg({ ok: false, text: "Erro ao redefinir a senha." });
+    } finally {
+      setResettingPwd(false);
     }
   };
 
@@ -138,6 +166,54 @@ export default function AdminUserDetailPage() {
                   )}
                   {user.isActive ? "Desativar" : "Reativar"}
                 </button>
+              </div>
+
+              <div className="rounded-lg border border-border p-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="text-sm font-medium">Resetar senha</p>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      Define uma nova senha para o usuário.
+                    </p>
+                  </div>
+                  {!showPwdForm && (
+                    <button
+                      onClick={() => { setShowPwdForm(true); setPwdMsg(null); }}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary/10 px-3 text-sm font-medium text-primary hover:bg-primary/20 transition-colors"
+                    >
+                      <KeyRound className="size-3.5" />
+                      Resetar
+                    </button>
+                  )}
+                </div>
+                {showPwdForm && (
+                  <div className="mt-3 flex gap-2">
+                    <Input
+                      type="password"
+                      placeholder="Nova senha (mín. 6 caracteres)"
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      className="flex-1"
+                    />
+                    <button
+                      onClick={handleResetPassword}
+                      disabled={resettingPwd}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-sm font-medium text-primary-foreground hover:bg-primary/90 transition-colors"
+                    >
+                      {resettingPwd ? <Loader2 className="size-3.5 animate-spin" /> : <KeyRound className="size-3.5" />}
+                      Confirmar
+                    </button>
+                    <button
+                      onClick={() => { setShowPwdForm(false); setNewPassword(""); setPwdMsg(null); }}
+                      className="inline-flex h-8 items-center rounded-lg border border-border px-3 text-sm hover:bg-muted transition-colors"
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                )}
+                {pwdMsg && (
+                  <p className={`mt-2 text-xs ${pwdMsg.ok ? "text-emerald-600" : "text-red-600"}`}>{pwdMsg.text}</p>
+                )}
               </div>
 
               <div className="flex items-center justify-between rounded-lg border border-destructive/30 p-4 bg-destructive/5">
